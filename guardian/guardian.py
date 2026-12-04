@@ -40,7 +40,17 @@ def destination(cfg, v):
 
 def snapshots(v):
     data = plist(DISK, "apfs", "listSnapshots", "-plist", v["DeviceIdentifier"])
-    return {s["Name"] for s in data["Snapshots"] if PATTERN.fullmatch(s.get("Name",""))}
+    return completed_snapshot_names(data)
+
+def completed_snapshot_names(data):
+    names = set()
+    for entry in data["Snapshots"]:
+        name = entry.get("SnapshotName") or entry.get("Name")
+        if not isinstance(name, str):
+            raise RuntimeError("Unknown APFS snapshot metadata schema")
+        if PATTERN.fullmatch(name):
+            names.add(name)
+    return names
 
 def physical(cfg, v):
     containers = plist(DISK, "apfs", "list", "-plist", v["APFSContainerReference"])["Containers"]
@@ -52,6 +62,8 @@ def physical(cfg, v):
         volumes[0].get("APFSVolumeUUID","").upper() != cfg["volume_uuid"] or
         "Backup" not in volumes[0].get("Roles", [])):
         raise RuntimeError("Disk no longer dedicated to Time Machine")
+    if volumes[0].get("CryptoMigrationOn") is not False:
+        raise RuntimeError("APFS encryption/decryption running or status unknown; disk left mounted")
     p = plist(DISK, "info", "-plist", stores[0]["DeviceIdentifier"])
     whole = p["ParentWholeDisk"]
     w = plist(DISK, "info", "-plist", whole)
@@ -81,7 +93,7 @@ def log(message):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), message, flush=True)
 
 def main():
-    if (BASE / "paused").exists():
+    if (BASE / "paused").exists() and "--check" not in sys.argv:
         return
     cfg = json.loads((BASE / "config.json").read_text())
     v = volume(cfg)
